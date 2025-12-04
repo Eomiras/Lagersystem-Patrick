@@ -73,8 +73,9 @@ class TireStorageApp:
         self.page = page
         self.page.title = "Reifenlager Manager"
         self.page.theme_mode = "light"
-        self.page.window_width = 800
-        self.page.window_height = 800
+        # Window-Größe entfernen für Responsive Design
+        # self.page.window_width = 800
+        # self.page.window_height = 800
         self.page.scroll = "auto"
 
         self.check_license_and_start()
@@ -151,25 +152,40 @@ class TireStorageApp:
             self.check_license_and_start()
             return
 
-        # Header
+        # Header (Responsive)
         header = ft.Row([
             ft.Text("Reifenlager", size=24, weight="bold"),
+            # Container with expand=True pushes buttons to right
             ft.Container(expand=True),
-            ft.ElevatedButton("Admin Login", on_click=self.show_admin_login),
-            ft.IconButton("history", tooltip="Logbuch", on_click=self.show_log_view)
-        ], alignment="spaceBetween")
+            ft.Row([ # Group buttons together to wrap if needed on very small screens
+                ft.ElevatedButton("Admin Login", on_click=self.show_admin_login),
+                ft.IconButton("history", tooltip="Logbuch", on_click=self.show_log_view)
+            ])
+        ], alignment="spaceBetween", wrap=True) # wrap=True for header responsiveness
 
-        # Grid
-        self.grid_container = ft.Column(spacing=10, scroll="auto")
+        # Grid Container (Using Responsive Row/Column behavior)
+        # Using a Column that expands to fill available space
+        self.grid_container = ft.Column(spacing=10, scroll="auto", expand=True)
         self.refresh_grid()
 
-        self.page.add(header, ft.Divider(), self.grid_container)
+        # Main layout: Column with Header and Grid
+        # Expand=True ensures the grid takes up remaining height and scrolls
+        layout = ft.Column([
+            header,
+            ft.Divider(),
+            self.grid_container
+        ], expand=True)
+
+        self.page.add(layout)
 
     def refresh_grid(self):
         self.grid_container.controls.clear()
 
+        # Use ft.Row(wrap=True) to allow items to flow to the next line
+        # This behaves like a responsive grid.
+        grid_items = []
+
         for r in range(self.rows):
-            row_controls = []
             for c in range(self.cols):
                 key = f"{r}_{c}"
                 slot_data = self.data["grid"].get(key)
@@ -197,9 +213,18 @@ class TireStorageApp:
                         ink=True, # Feedback ON
                         on_click=lambda _, r=r, c=c: self.open_slot_input(r, c)
                     )
-                row_controls.append(btn)
+                grid_items.append(btn)
 
-            self.grid_container.controls.append(ft.Row(row_controls, alignment="center"))
+        # Add all items to a wrapping Row
+        self.grid_container.controls.append(
+            ft.Row(
+                controls=grid_items,
+                wrap=True,
+                alignment="center",
+                spacing=10,
+                run_spacing=10 # Spacing between wrapped lines
+            )
+        )
 
         self.page.update()
 
