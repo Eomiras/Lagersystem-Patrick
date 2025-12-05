@@ -73,9 +73,10 @@ class TireStorageApp:
         self.page = page
         self.page.title = "Reifenlager Manager"
         self.page.theme_mode = "light"
-        self.page.window_width = 800
-        self.page.window_height = 800
-        self.page.scroll = "auto"
+        # Window-Größe entfernen für Responsive Design
+        # self.page.window_width = 800
+        # self.page.window_height = 800
+        # self.page.scroll = "auto" # Entfernen, da das Grid selbst scrollt
 
         self.check_license_and_start()
 
@@ -151,25 +152,42 @@ class TireStorageApp:
             self.check_license_and_start()
             return
 
-        # Header
+        # Header (Responsive)
         header = ft.Row([
             ft.Text("Reifenlager", size=24, weight="bold"),
-            ft.Container(expand=True),
-            ft.ElevatedButton("Admin Login", on_click=self.show_admin_login),
-            ft.IconButton("history", tooltip="Logbuch", on_click=self.show_log_view)
-        ], alignment="spaceBetween")
+            ft.Row([ # Group buttons together
+                ft.ElevatedButton("Admin Login", on_click=self.show_admin_login),
+                ft.IconButton("history", tooltip="Logbuch", on_click=self.show_log_view)
+            ])
+        ], alignment="spaceBetween", wrap=True)
 
-        # Grid
-        self.grid_container = ft.Column(spacing=10, scroll="auto")
+        # Grid Container using GridView
+        # expand=True ensures it fills the remaining space
+        # max_extent ensures tiles wrap automatically
+        self.grid_container = ft.GridView(
+            expand=True,
+            runs_count=5,
+            max_extent=120,
+            child_aspect_ratio=1.0,
+            spacing=10,
+            run_spacing=10,
+        )
         self.refresh_grid()
 
-        self.page.add(header, ft.Divider(), self.grid_container)
+        # Main layout: Column with Header and Grid
+        layout = ft.Column([
+            header,
+            ft.Divider(),
+            self.grid_container
+        ], expand=True, alignment="start")
+
+        self.page.add(layout)
 
     def refresh_grid(self):
         self.grid_container.controls.clear()
 
+        # Add items directly to GridView controls
         for r in range(self.rows):
-            row_controls = []
             for c in range(self.cols):
                 key = f"{r}_{c}"
                 slot_data = self.data["grid"].get(key)
@@ -182,7 +200,8 @@ class TireStorageApp:
                             ft.Text("BELEGT", color="white", weight="bold"),
                             ft.Text(slot_data.get("Kunde", "")[:10], color="white", size=10)
                         ], alignment="center", horizontal_alignment="center"),
-                        width=100, height=100, bgcolor="green", border_radius=10,
+                        bgcolor="green", border_radius=10,
+                        alignment=ft.alignment.center,
                         ink=True, # Feedback ON
                         on_click=lambda _, r=r, c=c: self.open_slot_details(r, c)
                     )
@@ -193,13 +212,12 @@ class TireStorageApp:
                             ft.Text(f"E{r+1}-P{c+1}", color="black54"),
                             ft.Text("LEER", weight="bold")
                         ], alignment="center", horizontal_alignment="center"),
-                        width=100, height=100, bgcolor="#E0E0E0", border_radius=10,
+                        bgcolor="#E0E0E0", border_radius=10,
+                        alignment=ft.alignment.center,
                         ink=True, # Feedback ON
                         on_click=lambda _, r=r, c=c: self.open_slot_input(r, c)
                     )
-                row_controls.append(btn)
-
-            self.grid_container.controls.append(ft.Row(row_controls, alignment="center"))
+                self.grid_container.controls.append(btn)
 
         self.page.update()
 
