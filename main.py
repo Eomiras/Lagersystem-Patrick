@@ -386,10 +386,12 @@ class TireStorageApp:
 
     # --- Dialoge & Logik ---
     def _safe_open_dialog(self, dlg):
+        print(f"Attempting to open dialog: {dlg.title.value if dlg.title else 'No Title'}")
         try:
             self.page.dialog = dlg
             dlg.open = True
             self.page.update()
+            print("Dialog opened successfully (code-wise)")
         except Exception as e:
             print(f"Dialog Error: {e}")
 
@@ -398,6 +400,7 @@ class TireStorageApp:
         self.page.update()
 
     def open_slot_input(self, row, col, existing_data=None):
+        print(f"open_slot_input called for row={row}, col={col}, existing_data={existing_data}")
         inputs = {}
         fields = ["Kunde", "Reifen-Typ", "Fahrzeug", "Kennzeichen"]
         required_fields = ["Kunde", "Reifen-Typ", "Fahrzeug", "Kennzeichen"]
