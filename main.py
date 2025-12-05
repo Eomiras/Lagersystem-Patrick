@@ -387,6 +387,9 @@ class TireStorageApp:
     # --- Dialoge & Logik ---
     def _safe_open_dialog(self, dlg):
         try:
+            self.page.open(dlg)
+        except AttributeError:
+            # Fallback für ältere Flet Versionen (< 0.21.0)
             self.page.dialog = dlg
             dlg.open = True
             self.page.update()
@@ -394,8 +397,12 @@ class TireStorageApp:
             print(f"Dialog Error: {e}")
 
     def close_dialog(self, dlg):
-        dlg.open = False
-        self.page.update()
+        try:
+            self.page.close(dlg)
+        except AttributeError:
+            # Fallback für ältere Flet Versionen
+            dlg.open = False
+            self.page.update()
 
     def open_slot_input(self, row, col, existing_data=None):
         inputs = {}
