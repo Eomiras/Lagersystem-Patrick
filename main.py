@@ -1,27 +1,35 @@
 import flet as ft
 from license_manager import LicenseManager
+from src.config_manager import ConfigManager
+from src.admin_view import AdminView
 import json
 import os
 import time
 from datetime import datetime
 import threading
 
-# Globale Konstanten (Standardwerte)
-DEFAULT_ROWS = 3
-DEFAULT_COLS = 5
+# Globale Konstanten
 DATA_FILE = 'reifenlager.json'
-CONFIG_FILE = 'config.json'
 
 class TireStorageApp:
-    def __init__(self):
+    def __init__(self, page: ft.Page):
+        self.page = page
         self.lm = LicenseManager()
+        self.config_manager = ConfigManager() # Neue Config-Logik
         self.license_status = None
-        self.rows = DEFAULT_ROWS
-        self.cols = DEFAULT_COLS
-        self.required_fields = ["Kunde", "Reifen-Typ", "Fahrzeug", "Kennzeichen"] # Default required
+
+        # Lade Daten (Inventar & Logs)
         self.data = self.load_data()
-        self.config = self.load_config()
-        self.apply_config()
+
+        # Grid Setup (Responsive)
+        self.grid_container = ft.GridView(
+            expand=True,
+            runs_count=5, # Initialer Hint
+            max_extent=120, # Responsive Wrapping
+            child_aspect_ratio=1.0,
+            spacing=10,
+            run_spacing=10,
+        )
 
     def load_data(self):
         if os.path.exists(DATA_FILE):
@@ -30,38 +38,11 @@ class TireStorageApp:
                     return json.load(f)
             except:
                 pass
-        return {"grid": {}, "log": []} # grid ist jetzt ein Dict "row_col": {data}
+        return {"grid": {}, "log": []}
 
     def save_data(self):
         with open(DATA_FILE, 'w', encoding='utf-8') as f:
             json.dump(self.data, f, indent=4, ensure_ascii=False)
-
-    def load_config(self):
-        if os.path.exists(CONFIG_FILE):
-            try:
-                with open(CONFIG_FILE, 'r', encoding='utf-8') as f:
-                    return json.load(f)
-            except:
-                pass
-        return {
-            "rows": DEFAULT_ROWS,
-            "cols": DEFAULT_COLS,
-            "required_fields": ["Kunde", "Reifen-Typ", "Fahrzeug", "Kennzeichen"]
-        }
-
-    def save_config(self):
-        self.config = {
-            "rows": self.rows,
-            "cols": self.cols,
-            "required_fields": self.required_fields
-        }
-        with open(CONFIG_FILE, 'w', encoding='utf-8') as f:
-            json.dump(self.config, f, indent=4)
-
-    def apply_config(self):
-        self.rows = self.config.get("rows", DEFAULT_ROWS)
-        self.cols = self.config.get("cols", DEFAULT_COLS)
-        self.required_fields = self.config.get("required_fields", [])
 
     def add_log(self, action, details):
         timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -69,16 +50,7 @@ class TireStorageApp:
         self.data["log"].append(entry)
         self.save_data()
 
-    def main(self, page: ft.Page):
-        self.page = page
-        self.page.title = "Reifenlager Manager"
-        self.page.theme_mode = "light"
-        self.page.window_width = 800
-        self.page.window_height = 800
-        self.page.scroll = "auto"
-
-        self.check_license_and_start()
-
+    # --- Lizenz Logik ---
     def check_license_and_start(self):
         state = self.lm.load_license()
 
@@ -94,16 +66,13 @@ class TireStorageApp:
             self.show_activation_screen("Lizenzfehler.")
 
     def start_demo_timer_check(self):
-        # Einfacher Check: Wenn Demo, starte Timer
         if self.license_status and self.license_status["license"]["type"] == "demo":
-            # Wir berechnen die verbleibende Zeit
             elapsed = (time.time() - self.license_status["activated_at"]) / 60
             remaining = self.license_status["license"]["duration"] - elapsed
 
             if remaining <= 0:
-                self.check_license_and_start() # Wird "expired" erkennen
+                self.check_license_and_start()
             else:
-                # Timer starten, der nach Ablauf der Zeit die Lizenz erneut prüft
                 def timer_target():
                     time.sleep(remaining * 60)
                     self.check_license_and_start()
@@ -113,10 +82,12 @@ class TireStorageApp:
                 t.start()
 
     def show_activation_screen(self, message):
-        self.page.clean()
+        self.page.views.clear()
 
         key_input = ft.TextField(label="Produktschlüssel", width=400)
-        pw_input = ft.TextField(label="Neues Admin-Passwort festlegen", password=True, can_reveal_password=True, width=400)
+        # Hinweis: Das Admin-Passwort hier wird im LicenseManager gespeichert (Altlast)
+        # UND jetzt auch im ConfigManager, damit der Admin-Login funktioniert.
+        pw_input = ft.TextField(label="Admin-Passwort (Initial)", password=True, can_reveal_password=True, width=400)
         msg_text = ft.Text(message, color="red")
 
         def activate(e):
@@ -127,114 +98,134 @@ class TireStorageApp:
 
             success, msg = self.lm.activate_license(key_input.value.strip(), pw_input.value.strip())
             if success:
+                # WICHTIG: Passwort auch in den ConfigManager übernehmen (gehasht)
+                # damit der Admin-Bereich mit diesem Passwort funktioniert
+                import hashlib
+                new_pw_hash = hashlib.sha256(pw_input.value.strip().encode()).hexdigest()
+                self.config_manager.admin_password_hash = new_pw_hash
+                # Speichern des Config-Zustands (Rows/Cols bleiben gleich)
+                self.config_manager.save_config(self.config_manager.rows, self.config_manager.cols)
+
                 self.check_license_and_start()
             else:
                 msg_text.value = msg
                 self.page.update()
 
-        self.page.add(
-            ft.Column([
-                ft.Text("Produktaktivierung", size=30, weight="bold"),
-                msg_text,
-                key_input,
-                pw_input,
-                ft.ElevatedButton("Aktivieren", on_click=activate)
-            ], alignment="center", horizontal_alignment="center", expand=True)
+        view = ft.View(
+            "/activation",
+            controls=[
+                ft.Container(
+                    content=ft.Column([
+                        ft.Text("Produktaktivierung", size=30, weight="bold"),
+                        msg_text,
+                        key_input,
+                        pw_input,
+                        ft.ElevatedButton("Aktivieren", on_click=activate)
+                    ], alignment="center", horizontal_alignment="center", spacing=20),
+                    alignment=ft.alignment.center,
+                    expand=True
+                )
+            ]
         )
+        self.page.views.append(view)
+        self.page.update()
 
+    # --- Hauptansicht ---
     def show_main_screen(self):
-        self.page.clean()
+        # Wir rufen diese Methode auf, wenn die Lizenz OK ist.
+        # Da wir Routing nutzen, müssen wir hier nichts tun, außer ggf. den Router triggern
+        # oder den View aufbauen, wenn wir im "/" Pfad sind.
+        if self.page.route == "/":
+            self.page.views.clear()
+            self.page.views.append(self.get_main_view())
+            self.page.update()
 
-        # Check if demo expired during runtime (basic check)
-        state = self.lm.load_license()
-        if state and state["status"] == "expired":
-            self.check_license_and_start()
-            return
-
-        # Header
-        header = ft.Row([
-            ft.Text("Reifenlager", size=24, weight="bold"),
-            ft.Container(expand=True),
-            ft.ElevatedButton("Admin Login", on_click=self.show_admin_login),
-            ft.IconButton("history", tooltip="Logbuch", on_click=self.show_log_view)
-        ], alignment="spaceBetween")
-
-        # Grid
-        self.grid_container = ft.Column(spacing=10, scroll="auto")
+    def get_main_view(self):
         self.refresh_grid()
 
-        self.page.add(header, ft.Divider(), self.grid_container)
+        header = ft.Row([
+            ft.Text("Reifenlager", size=24, weight="bold"),
+            ft.Row([
+                ft.ElevatedButton("Admin", on_click=lambda _: self.page.go("/admin")),
+                ft.IconButton("history", tooltip="Logbuch", on_click=self.show_log_view)
+            ])
+        ], alignment="spaceBetween", wrap=True)
+
+        return ft.View(
+            "/",
+            controls=[
+                ft.Column([
+                    header,
+                    ft.Divider(),
+                    self.grid_container
+                ], expand=True, alignment="start")
+            ]
+        )
 
     def refresh_grid(self):
         self.grid_container.controls.clear()
 
-        for r in range(self.rows):
-            row_controls = []
-            for c in range(self.cols):
+        # Hole Dimensionen aus ConfigManager
+        rows = self.config_manager.rows
+        cols = self.config_manager.cols
+
+        for r in range(rows):
+            for c in range(cols):
                 key = f"{r}_{c}"
                 slot_data = self.data["grid"].get(key)
 
                 if slot_data:
-                    # Occupied
+                    # BELEGT
                     btn = ft.Container(
                         content=ft.Column([
                             ft.Icon("tire_repair", color="white"),
                             ft.Text("BELEGT", color="white", weight="bold"),
                             ft.Text(slot_data.get("Kunde", "")[:10], color="white", size=10)
                         ], alignment="center", horizontal_alignment="center"),
-                        width=100, height=100, bgcolor="green", border_radius=10,
-                        ink=True, # Feedback ON
+                        bgcolor="green", border_radius=10,
+                        alignment=ft.alignment.center,
+                        ink=True,
                         on_click=lambda _, r=r, c=c: self.open_slot_details(r, c)
                     )
                 else:
-                    # Empty
+                    # LEER
                     btn = ft.Container(
                         content=ft.Column([
                             ft.Text(f"E{r+1}-P{c+1}", color="black54"),
                             ft.Text("LEER", weight="bold")
                         ], alignment="center", horizontal_alignment="center"),
-                        width=100, height=100, bgcolor="#E0E0E0", border_radius=10,
-                        ink=True, # Feedback ON
+                        bgcolor="#E0E0E0", border_radius=10,
+                        alignment=ft.alignment.center,
+                        ink=True,
                         on_click=lambda _, r=r, c=c: self.open_slot_input(r, c)
                     )
-                row_controls.append(btn)
+                self.grid_container.controls.append(btn)
 
-            self.grid_container.controls.append(ft.Row(row_controls, alignment="center"))
-
-        self.page.update()
-
+    # --- Dialoge & Logik ---
     def _safe_open_dialog(self, dlg):
-        """Helper to open dialogs robustly across Flet versions."""
         try:
             self.page.dialog = dlg
             dlg.open = True
             self.page.update()
-            # If newer flet versions require page.open(dlg), try that if the above failed visually?
-            # Actually, the above is standard for 0.21.
-            # If page.open exists, use it?
-            if hasattr(self.page, "open"):
-                self.page.open(dlg)
         except Exception as e:
             print(f"Dialog Error: {e}")
-            self.page.snack_bar = ft.SnackBar(ft.Text(f"Error opening dialog: {e}"))
-            self.page.snack_bar.open = True
-            self.page.update()
+
+    def close_dialog(self, dlg):
+        dlg.open = False
+        self.page.update()
 
     def open_slot_input(self, row, col, existing_data=None):
-        print(f"DEBUG: Clicked Empty {row}, {col}")
-        # Dialog definition
         inputs = {}
+        # Wir vereinfachen die Pflichtfelder-Logik für dieses Refactoring (oder laden sie auch aus Config wenn nötig)
+        # Hier nehmen wir Standard-Felder
         fields = ["Kunde", "Reifen-Typ", "Fahrzeug", "Kennzeichen"]
+        required_fields = ["Kunde", "Reifen-Typ", "Fahrzeug", "Kennzeichen"]
 
         content_col = ft.Column()
         for field in fields:
-            # Check if required
-            is_req = field in self.required_fields
+            is_req = field in required_fields
             label = f"{field} *" if is_req else field
-
-            # Pre-fill value if editing
             initial_value = existing_data.get(field, "") if existing_data else ""
-
             tf = ft.TextField(label=label, value=initial_value)
             inputs[field] = tf
             content_col.controls.append(tf)
@@ -243,7 +234,7 @@ class TireStorageApp:
             new_data = {}
             for field, tf in inputs.items():
                 val = tf.value.strip()
-                if field in self.required_fields and not val:
+                if field in required_fields and not val:
                     tf.error_text = "Pflichtfeld"
                     tf.update()
                     return
@@ -261,6 +252,7 @@ class TireStorageApp:
             dlg.open = False
             self.page.update()
             self.refresh_grid()
+            self.page.update() # Update Main View
 
         title_text = "Bearbeiten" if existing_data else "Einlagern"
         dlg = ft.AlertDialog(
@@ -275,7 +267,6 @@ class TireStorageApp:
         self._safe_open_dialog(dlg)
 
     def open_slot_details(self, row, col):
-        print(f"DEBUG: Clicked Occupied {row}, {col}")
         key = f"{row}_{col}"
         data = self.data["grid"].get(key, {})
 
@@ -293,6 +284,7 @@ class TireStorageApp:
             dlg.open = False
             self.page.update()
             self.refresh_grid()
+            self.page.update()
 
         def edit(e):
              dlg.open = False
@@ -327,79 +319,43 @@ class TireStorageApp:
         )
         self._safe_open_dialog(dlg)
 
-    def show_admin_login(self, e):
-        pw_input = ft.TextField(label="Admin Passwort", password=True)
-        error_text = ft.Text("", color="red")
 
-        def login(e):
-            if self.lm.check_admin_password(pw_input.value):
-                dlg.open = False
-                self.page.update()
-                self.show_admin_settings()
-            else:
-                error_text.value = "Falsches Passwort"
-                self.page.update()
+def main(page: ft.Page):
+    page.title = "Reifenlager Manager"
+    page.theme_mode = "light"
+    # page.scroll = "auto" # REMOVED for layout stability
 
-        dlg = ft.AlertDialog(
-            title=ft.Text("Admin Login"),
-            content=ft.Column([pw_input, error_text], height=100),
-            actions=[
-                ft.TextButton("Abbrechen", on_click=lambda e: self.close_dialog(dlg)),
-                ft.ElevatedButton("Login", on_click=login)
-            ],
-        )
-        self._safe_open_dialog(dlg)
+    app = TireStorageApp(page)
 
-    def show_admin_settings(self):
-        self.page.clean()
+    def route_change(route):
+        page.views.clear()
 
-        rows_input = ft.TextField(label="Anzahl Ebenen (Zeilen)", value=str(self.rows), width=200)
-        cols_input = ft.TextField(label="Anzahl Plätze (Spalten)", value=str(self.cols), width=200)
+        # Route: Hauptmenü
+        if page.route == "/":
+            # Check License before showing Main
+            app.check_license_and_start()
+            # Hinweis: check_license_and_start ruft intern app.get_main_view() auf, wenn valid.
 
-        # Required Fields Toggles
-        all_fields = ["Kunde", "Reifen-Typ", "Fahrzeug", "Kennzeichen"]
-        checks = {}
-        for f in all_fields:
-            checks[f] = ft.Checkbox(label=f"{f} ist Pflichtfeld", value=(f in self.required_fields))
+        # Route: Admin
+        elif page.route == "/admin":
+            page.views.append(AdminView(page, app.config_manager))
 
-        def save(e):
-            try:
-                new_rows = int(rows_input.value)
-                new_cols = int(cols_input.value)
-                self.rows = new_rows
-                self.cols = new_cols
+        # Route: Activation (wird von check_license... gesetzt, hier nur Fallback)
+        elif page.route == "/activation":
+            pass
 
-                new_req = [f for f, chk in checks.items() if chk.value]
-                self.required_fields = new_req
+        page.update()
 
-                self.save_config()
-                self.show_main_screen()
-            except ValueError:
-                self.page.snack_bar = ft.SnackBar(ft.Text("Bitte gültige Zahlen eingeben!"))
-                self.page.snack_bar.open = True
-                self.page.update()
+    def view_pop(view):
+        page.views.pop()
+        top_view = page.views[-1]
+        page.go(top_view.route)
 
-        self.page.add(
-            ft.Column([
-                ft.Text("Admin Einstellungen", size=30),
-                ft.Text("Gitter-Größe:"),
-                rows_input,
-                cols_input,
-                ft.Divider(),
-                ft.Text("Pflichtfelder:"),
-                ft.Column(list(checks.values())),
-                ft.Divider(),
-                ft.Row([
-                    ft.ElevatedButton("Zurück", on_click=lambda e: self.show_main_screen()),
-                    ft.ElevatedButton("Speichern & Neustart", on_click=save, bgcolor="blue", color="white")
-                ])
-            ], scroll="auto", expand=True, padding=20)
-        )
+    page.on_route_change = route_change
+    page.on_view_pop = view_pop
 
-    def close_dialog(self, dlg):
-        dlg.open = False
-        self.page.update()
+    # Start
+    page.go(page.route)
 
 if __name__ == "__main__":
-    app = TireStorageApp()
-    ft.app(target=app.main)
+    ft.app(target=main)
