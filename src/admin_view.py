@@ -1,17 +1,29 @@
 import flet as ft
+import qrcode
+import io
+import base64
 from .config_manager import ConfigManager
+from .tunnel_manager import TunnelManager
 
 class AdminView(ft.View):
-    def __init__(self, page: ft.Page, config_manager: ConfigManager):
+    def __init__(self, page: ft.Page, config_manager: ConfigManager, tunnel_manager: TunnelManager = None):
         super().__init__(route="/admin")
         self.page = page
         self.config_manager = config_manager
+        self.tunnel_manager = tunnel_manager
 
         # UI Components
         self.rows_input = ft.TextField(label="Anzahl Ebenen (Zeilen)", width=300)
         self.cols_input = ft.TextField(label="Anzahl Plätze (Spalten)", width=300)
         # Neues Feld für Mitarbeiter-Passwort
         self.emp_pw_input = ft.TextField(label="Mitarbeiter-Passwort ändern (Optional)", password=True, can_reveal_password=True, width=300)
+
+        # Online Access UI
+        self.url_display = ft.TextField(label="Öffentliche URL", read_only=True, width=300, visible=False)
+        self.qr_code_image = ft.Image(src_base64="", width=200, height=200, visible=False)
+        self.tunnel_status = ft.Text("Offline", color="red")
+        self.btn_start_tunnel = None
+        self.btn_stop_tunnel = None
 
         # Initialer Status: Login Screen
         self.controls = [self.build_login_screen()]
@@ -72,6 +84,9 @@ class AdminView(ft.View):
                 ft.Divider(),
                 ft.Text("Zugriff:", size=16),
                 self.emp_pw_input,
+                ft.Divider(),
+                self.build_online_access_section(btn_style),
+                ft.Divider(),
                 ft.Row([
                     ft.ElevatedButton("Speichern", on_click=self.save_settings, **save_style)
                 ], alignment="center"),
@@ -82,6 +97,99 @@ class AdminView(ft.View):
             ], horizontal_alignment="center", spacing=20),
             padding=50
         )
+
+    def build_online_access_section(self, btn_style):
+        if not self.tunnel_manager:
+            return ft.Text("Tunnel-Funktion nicht verfügbar")
+
+        # Prüfe aktuellen Status
+        is_running = self.tunnel_manager.is_running
+        self.tunnel_status.value = "Online" if is_running else "Offline"
+        self.tunnel_status.color = "green" if is_running else "red"
+
+        if is_running and self.tunnel_manager.public_url:
+            self.url_display.value = self.tunnel_manager.public_url
+            self.url_display.visible = True
+            self.generate_qr(self.tunnel_manager.public_url)
+        else:
+            self.url_display.visible = False
+            self.qr_code_image.visible = False
+
+        self.btn_start_tunnel = ft.ElevatedButton(
+            "Online-Zugriff Starten",
+            on_click=self.start_tunnel_click,
+            disabled=is_running,
+            icon="cloud_upload",
+            **btn_style
+        )
+
+        self.btn_stop_tunnel = ft.ElevatedButton(
+            "Stoppen",
+            on_click=self.stop_tunnel_click,
+            disabled=not is_running,
+            bgcolor="red", color="white"
+        )
+
+        return ft.Column([
+            ft.Text("Online Zugriff (Internet)", size=20, weight="bold"),
+            ft.Text("Macht das Lager weltweit erreichbar.", size=12, italic=True),
+            ft.Row([ft.Text("Status: "), self.tunnel_status], alignment="center"),
+            self.url_display,
+            self.qr_code_image,
+            ft.Row([self.btn_start_tunnel, self.btn_stop_tunnel], alignment="center")
+        ], horizontal_alignment="center", spacing=10)
+
+    def generate_qr(self, data):
+        try:
+            qr = qrcode.QRCode(
+                version=1,
+                error_correction=qrcode.constants.ERROR_CORRECT_L,
+                box_size=10,
+                border=4,
+            )
+            qr.add_data(data)
+            qr.make(fit=True)
+            img = qr.make_image(fill_color="black", back_color="white")
+
+            # Convert to base64 for Flet
+            buffered = io.BytesIO()
+            img.save(buffered, format="PNG")
+            img_str = base64.b64encode(buffered.getvalue()).decode("utf-8")
+
+            self.qr_code_image.src_base64 = img_str
+            self.qr_code_image.visible = True
+        except Exception as e:
+            print(f"QR Error: {e}")
+
+    def start_tunnel_click(self, e):
+        self.tunnel_status.value = "Verbinde..."
+        self.tunnel_status.color = "orange"
+        self.btn_start_tunnel.disabled = True
+        self.qr_code_image.visible = False
+        self.update()
+
+        def on_url(url):
+            self.url_display.value = url
+            self.url_display.visible = True
+            self.tunnel_status.value = "Online"
+            self.tunnel_status.color = "green"
+            self.btn_start_tunnel.disabled = True
+            self.btn_stop_tunnel.disabled = False
+            self.generate_qr(url)
+            self.page.update()
+
+        self.tunnel_manager.start_tunnel(on_url_ready=on_url)
+
+    def stop_tunnel_click(self, e):
+        self.tunnel_manager.stop_tunnel()
+        self.tunnel_status.value = "Offline"
+        self.tunnel_status.color = "red"
+        self.url_display.value = ""
+        self.url_display.visible = False
+        self.qr_code_image.visible = False
+        self.btn_start_tunnel.disabled = False
+        self.btn_stop_tunnel.disabled = True
+        self.update()
 
     def login(self, e):
         password = self.pw_input.value

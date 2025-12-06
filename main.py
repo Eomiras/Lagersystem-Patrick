@@ -2,6 +2,7 @@ import flet as ft
 from license_manager import LicenseManager
 from src.config_manager import ConfigManager
 from src.admin_view import AdminView
+from src.tunnel_manager import TunnelManager
 import json
 import os
 import time
@@ -16,6 +17,7 @@ class TireStorageApp:
         self.page = page
         self.lm = LicenseManager()
         self.config_manager = ConfigManager() # Neue Config-Logik
+        self.tunnel_manager = TunnelManager() # Tunnel Manager
         self.license_status = None
         self.is_admin_session = False # Trackt ob Admin eingeloggt ist
 
@@ -387,6 +389,9 @@ class TireStorageApp:
     # --- Dialoge & Logik ---
     def _safe_open_dialog(self, dlg):
         try:
+            self.page.open(dlg)
+        except AttributeError:
+            # Fallback für ältere Flet Versionen (< 0.21.0)
             self.page.dialog = dlg
             dlg.open = True
             self.page.update()
@@ -394,8 +399,12 @@ class TireStorageApp:
             print(f"Dialog Error: {e}")
 
     def close_dialog(self, dlg):
-        dlg.open = False
-        self.page.update()
+        try:
+            self.page.close(dlg)
+        except AttributeError:
+            # Fallback für ältere Flet Versionen
+            dlg.open = False
+            self.page.update()
 
     def open_slot_input(self, row, col, existing_data=None):
         inputs = {}
@@ -558,7 +567,7 @@ def main(page: ft.Page):
 
         # Route: Admin
         elif page.route == "/admin":
-            page.views.append(AdminView(page, app.config_manager))
+            page.views.append(AdminView(page, app.config_manager, app.tunnel_manager))
 
         # Route: Activation
         elif page.route == "/activation":
